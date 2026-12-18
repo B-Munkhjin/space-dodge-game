@@ -10,7 +10,7 @@ import pygame
 WIDTH = 800
 HEIGHT = 540
 TOP = 72            
-SERVER = "https://vercel.com/munkhjins-projects-243400ba/soliriin-boroo/HG3dHGpr6qmCytQypKtHagST4SYx"
+SERVER = "https://soliriin-boroo.vercel.app"
 COMET_FRAMES = 25        # comet_sheet.png доторх зургийн тоо
 ASTRO_FRAMES = 64        # astro_sheet.png доторх зургийн тоо
 LEVEL_STEP = 5           # хэдэн оноо тутамд level нэмэгдэх вэ
