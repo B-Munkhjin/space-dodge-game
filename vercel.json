@@ -3,16 +3,5 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": null,
   "buildCommand": "python3 -m pip install pygbag==0.9.3 && python3 build_game.py",
-  "outputDirectory": "game/build/web",
-  "functions": {
-    "api/index.py": {
-      "includeFiles": "game/build/web/**"
-    }
-  },
-  "rewrites": [
-    {
-      "source": "/api/(.*)",
-      "destination": "/api"
-    }
-  ]
+  "outputDirectory": "game/build/web"
 }
