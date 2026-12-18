@@ -9,10 +9,8 @@ import pygame
 # ---------- Тохиргоо ----------
 WIDTH = 800
 HEIGHT = 540
-TOP = 72                 # дээд самбарын өндөр
-# Өөрийн компьютер дээр туршихад:  "http://localhost:8000/api"
-# Vercel дээр deploy хийсний дараа:  "https://таны-төсөл.vercel.app/api"
-SERVER = "http://localhost:8000/api"
+TOP = 72            
+SERVER = "https://vercel.com/munkhjins-projects-243400ba/soliriin-boroo/HG3dHGpr6qmCytQypKtHagST4SYx"
 COMET_FRAMES = 25        # comet_sheet.png доторх зургийн тоо
 ASTRO_FRAMES = 64        # astro_sheet.png доторх зургийн тоо
 LEVEL_STEP = 5           # хэдэн оноо тутамд level нэмэгдэх вэ
@@ -65,9 +63,9 @@ def ask_server(path, data=None):
 
 def load_sheet(file_name, count):
     # Хажуугаар нь залгасан олон зургийг тус тусад нь тасалж авна.
-    path = os.path.join(folder, file_name)
+    path = os.path.join(folder, "public", file_name)
     if not os.path.exists(path):
-        raise SystemExit(file_name + " файл олдсонгүй. gameClient.py-тай нэг хавтсанд хийнэ үү.")
+        raise SystemExit(file_name + " файл public хавтсанд олдсонгүй.")
     sheet = pygame.image.load(path).convert_alpha()
     width = sheet.get_width() // count
     height = sheet.get_height()
@@ -75,9 +73,9 @@ def load_sheet(file_name, count):
 
 
 def load_icon(file_name):
-    path = os.path.join(folder, file_name)
+    path = os.path.join(folder, "public", file_name)
     if not os.path.exists(path):
-        raise SystemExit(file_name + " файл олдсонгүй. gameClient.py-тай нэг хавтсанд хийнэ үү.")
+        raise SystemExit(file_name + " файл public хавтсанд олдсонгүй.")
     return pygame.transform.smoothscale(pygame.image.load(path).convert_alpha(), (28, 28))
 
 
