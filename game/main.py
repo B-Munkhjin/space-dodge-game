@@ -1,3 +1,4 @@
+import asyncio
 import json
 import os
 import random
@@ -63,9 +64,9 @@ def ask_server(path, data=None):
 
 def load_sheet(file_name, count):
     # Хажуугаар нь залгасан олон зургийг тус тусад нь тасалж авна.
-    path = os.path.join(folder, "public", file_name)
+    path = os.path.join(folder, file_name)
     if not os.path.exists(path):
-        raise SystemExit(file_name + " файл public хавтсанд олдсонгүй.")
+        raise SystemExit(file_name + " файл game хавтсанд олдсонгүй.")
     sheet = pygame.image.load(path).convert_alpha()
     width = sheet.get_width() // count
     height = sheet.get_height()
@@ -73,9 +74,9 @@ def load_sheet(file_name, count):
 
 
 def load_icon(file_name):
-    path = os.path.join(folder, "public", file_name)
+    path = os.path.join(folder, file_name)
     if not os.path.exists(path):
-        raise SystemExit(file_name + " файл public хавтсанд олдсонгүй.")
+        raise SystemExit(file_name + " файл game хавтсанд олдсонгүй.")
     return pygame.transform.smoothscale(pygame.image.load(path).convert_alpha(), (28, 28))
 
 
@@ -467,174 +468,180 @@ def update_mouse_cursor():
 
 
 # ---------- Үндсэн давталт ----------
-running = True
-while running:
-    # --- Товч, хулгана ---
-    for event in pygame.event.get():
-        if event.type == pygame.QUIT:
-            running = False
+async def main():
+    global running, state, tick, dying_timer, banner_timer, score, level, astro_y, show_board, message
 
-        elif show_board:
-            # Top 10 самбар нээлттэй үед дурын товч дарвал хаагдана
-            if event.type == pygame.MOUSEBUTTONDOWN or event.type == pygame.KEYDOWN:
-                show_board = False
-
-        elif event.type == pygame.KEYDOWN:
-            if event.key == pygame.K_ESCAPE:
+    running = True
+    while running:
+        # --- Товч, хулгана ---
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
                 running = False
-            elif state == "menu":
-                menu_key(event)
-            elif state == "over":
-                if event.key == pygame.K_r:
-                    start_game()
-                elif event.key == pygame.K_n:
-                    state = "menu"
-                    inputs["password"].set_text("")
-                    inputs["confirm"].set_text("")
-                    focus("name")
-                    message = ""
-                elif event.key == pygame.K_t:
-                    open_board()
+    
+            elif show_board:
+                # Top 10 самбар нээлттэй үед дурын товч дарвал хаагдана
+                if event.type == pygame.MOUSEBUTTONDOWN or event.type == pygame.KEYDOWN:
+                    show_board = False
+    
+            elif event.type == pygame.KEYDOWN:
+                if event.key == pygame.K_ESCAPE:
+                    running = False
+                elif state == "menu":
+                    menu_key(event)
+                elif state == "over":
+                    if event.key == pygame.K_r:
+                        start_game()
+                    elif event.key == pygame.K_n:
+                        state = "menu"
+                        inputs["password"].set_text("")
+                        inputs["confirm"].set_text("")
+                        focus("name")
+                        message = ""
+                    elif event.key == pygame.K_t:
+                        open_board()
+    
+            elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                if state == "menu":
+                    menu_click(event.pos)
+                elif state == "over":
+                    if over_start_button.collidepoint(event.pos):
+                        start_game()
+                    elif over_board_button.collidepoint(event.pos):
+                        open_board()
+    
+        update_mouse_cursor()
+        tick += 1
+        speed = min(7 + 0.8 * (level - 1), 15)      # level нэмэгдэх тусам хурдан
+    
+        # --- Тоглоомын логик ---
+        if state == "play":
+            keys = pygame.key.get_pressed()
+            if keys[pygame.K_UP] or keys[pygame.K_w]:
+                astro_y -= 9
+            if keys[pygame.K_DOWN] or keys[pygame.K_s]:
+                astro_y += 9
+            astro_y = max(TOP + astro_height // 2, min(HEIGHT - astro_height // 2, astro_y))
+    
+            # Нисгэгчийн мөргөлдөх хэсэг (зургаасаа арай жижиг)
+            astro_box = pygame.Rect(0, 0, int(astro_width * 0.45), int(astro_height * 0.65))
+            astro_box.center = (ASTRO_X, astro_y)
+    
+            for i in range(len(meteors)):
+                meteors[i][0] -= speed
+                # Солирын толгойн хүрээ
+                head_box = pygame.Rect(meteors[i][0] + HEAD_X - HEAD_R, meteors[i][1] - HEAD_R, HEAD_R * 2, HEAD_R * 2)
+                if head_box.colliderect(astro_box):
+                    state = "dying"
+                    dying_timer = 0
+                if meteors[i][0] + comet_width < 0:      # зүүн талаар гарч одвол оноо нэмнэ
+                    score += 1
+                    meteors[i] = new_meteor(0)
+    
+            new_level = score // LEVEL_STEP + 1
+            if new_level != level:
+                level = new_level
+                banner_timer = 90
+            if level >= TWO_METEORS_LEVEL and len(meteors) < 2:
+                meteors.append(new_meteor(300))
+    
+        elif state == "dying":
+            dying_timer += 1
+            for meteor in meteors:
+                meteor[0] -= 2                           # удаанаар үргэлжилнэ
+            if dying_timer >= 60:
+                game_over()
+    
+        # --- Зурах ---
+        screen.fill((8, 10, 30))
+        for star in stars:
+            star[0] -= star[2] * 0.5 + speed * 0.2
+            if star[0] < 0:
+                star[0] = WIDTH
+                star[1] = random.randint(TOP, HEIGHT)
+            brightness = 120 + star[2] * 45
+            pygame.draw.circle(screen, (brightness, brightness, 255), (int(star[0]), int(star[1])), star[2] // 2 + 1)
+    
+        astro_picture = astro_frames[(tick // 4) % ASTRO_FRAMES]
+    
+        if state == "play" or state == "dying":
+            for i in range(len(meteors)):
+                picture = comet_frames[(tick // 3 + i * 7) % COMET_FRAMES]
+                screen.blit(picture, (meteors[i][0], meteors[i][1] - HEAD_Y))
+    
+        if state == "play":
+            screen.blit(astro_picture, astro_picture.get_rect(center=(ASTRO_X, astro_y)))
+    
+        elif state == "dying":
+            # Мөргөлдөхөд: эргэлдэж, жижгэрч, бүдгэрнэ + дөл цагираг
+            small = max(0.1, 1 - dying_timer / 60)
+            spinning = pygame.transform.rotozoom(astro_picture, dying_timer * 12, small)
+            spinning.set_alpha(255 - dying_timer * 4)
+            screen.blit(spinning, spinning.get_rect(center=(ASTRO_X, astro_y)))
+            pygame.draw.circle(screen, (255, 170, 70), (ASTRO_X, astro_y), dying_timer * 4 + 1, 3)
+    
+        if state == "play" or state == "dying":
+            pygame.draw.rect(screen, (18, 24, 56), (0, 0, WIDTH, TOP))
+            best = max(saved_best, best_this_run, score)
+            write(inputs["name"].text + "    Оноо " + str(score) + "    Дээд " + str(best) + "    Түвшин " + str(level), font_medium, "white", 20, 24)
+            if banner_timer > 0:
+                banner_timer -= 1
+                write("ТҮВШИН " + str(level), font_big, (255, 215, 120), WIDTH // 2, 200, True)
+                if level == TWO_METEORS_LEVEL:
+                    write("2 СОЛИР!", font_medium, (255, 140, 100), WIDTH // 2, 260, True)
+    
+        elif state == "menu":
+            screen.blit(astro_picture, (130, 250))
+            write("СОЛИРЫН БОРОО", font_big, "white", WIDTH // 2, 76, True)
+            write("Бүртгүүлэх" if mode == "signup" else "Нэвтрэх", font_medium, (95, 235, 205), WIDTH // 2, 122, True)
+    
+            draw_label("Хоч нэр", inputs["name"].rect)
+            inputs["name"].draw(field == "name")
+            draw_label("Нууц үг", inputs["password"].rect)
+            inputs["password"].draw(field == "password")
+            if mode == "signup":
+                draw_label("Нууц үг давтах", inputs["confirm"].rect)
+                inputs["confirm"].draw(field == "confirm")
+                write("5+ тэмдэгт: a-z, A-Z, 0-9 ба тусгай тэмдэгт (!@#)", font_small, (150, 165, 200), WIDTH // 2, 392, True)
+            write(message, font_small, (255, 170, 93), WIDTH // 2, 410, True)
+            draw_button(start_button, "БҮРТГҮҮЛЭХ" if mode == "signup" else "ЭХЛЭХ")
+            draw_button(board_button, "ТОП 10")
+            link = "Бүртгэлтэй юу? Нэвтрэх" if mode == "signup" else "Шинэ тоглогч уу? Бүртгүүлэх"
+            write(link, font_small, (95, 235, 205), WIDTH // 2, 490, True)
+            write("Tab, Дээш/Доош: талбар солих    Тоглоомд: Дээш/Доош эсвэл W/S", font_small, (150, 165, 200), WIDTH // 2, 518, True)
+    
+        elif state == "over":
+            write("ТОГЛООМ ДУУСЛАА", font_big, "white", WIDTH // 2, 180, True)
+            write("Оноо " + str(score), font_medium, (255, 215, 120), WIDTH // 2, 250, True)
+            write(result_text, font_small, (255, 170, 93), WIDTH // 2, 300, True)
+            draw_button(over_start_button, "ДАХИН ТОГЛОХ")
+            draw_button(over_board_button, "ТОП 10")
+            write("R: дахин тоглох   N: хоч солих   T: топ 10   Esc: гарах", font_small, (150, 165, 200), WIDTH // 2, 470, True)
+    
+        # Top 10 самбар (товч дарахад л гарна)
+        if show_board:
+            dark = pygame.Surface((WIDTH, HEIGHT))
+            dark.set_alpha(170)
+            screen.blit(dark, (0, 0))
+            panel = pygame.Rect(WIDTH // 2 - 190, 70, 380, 430)
+            pygame.draw.rect(screen, (22, 30, 62), panel, border_radius=14)
+            pygame.draw.rect(screen, (95, 235, 205), panel, 2, border_radius=14)
+            write("ТОП 10", font_medium, "white", WIDTH // 2, 105, True)
+            if board_message != "":
+                write(board_message, font_small, (255, 170, 93), WIDTH // 2, 260, True)
+            elif len(scores) == 0:
+                write("Одоогоор оноо алга", font_small, "white", WIDTH // 2, 260, True)
+            for i in range(len(scores)):
+                color = (255, 170, 93) if scores[i]["name"].lower() == inputs["name"].text.lower() else "white"
+                y = 145 + i * 31
+                write(str(i + 1) + ".", font_small, color, panel.left + 30, y)
+                write(scores[i]["name"], font_small, color, panel.left + 75, y)
+                write(str(scores[i]["score"]), font_small, color, panel.right - 70, y)
+            write("дурын товч эсвэл хулгана дарж хаана", font_small, (150, 165, 200), WIDTH // 2, 480, True)
 
-        elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-            if state == "menu":
-                menu_click(event.pos)
-            elif state == "over":
-                if over_start_button.collidepoint(event.pos):
-                    start_game()
-                elif over_board_button.collidepoint(event.pos):
-                    open_board()
+        pygame.display.flip()
+        await asyncio.sleep(0)
 
-    update_mouse_cursor()
-    tick += 1
-    speed = min(7 + 0.8 * (level - 1), 15)      # level нэмэгдэх тусам хурдан
+    pygame.quit()
 
-    # --- Тоглоомын логик ---
-    if state == "play":
-        keys = pygame.key.get_pressed()
-        if keys[pygame.K_UP] or keys[pygame.K_w]:
-            astro_y -= 9
-        if keys[pygame.K_DOWN] or keys[pygame.K_s]:
-            astro_y += 9
-        astro_y = max(TOP + astro_height // 2, min(HEIGHT - astro_height // 2, astro_y))
 
-        # Нисгэгчийн мөргөлдөх хэсэг (зургаасаа арай жижиг)
-        astro_box = pygame.Rect(0, 0, int(astro_width * 0.45), int(astro_height * 0.65))
-        astro_box.center = (ASTRO_X, astro_y)
-
-        for i in range(len(meteors)):
-            meteors[i][0] -= speed
-            # Солирын толгойн хүрээ
-            head_box = pygame.Rect(meteors[i][0] + HEAD_X - HEAD_R, meteors[i][1] - HEAD_R, HEAD_R * 2, HEAD_R * 2)
-            if head_box.colliderect(astro_box):
-                state = "dying"
-                dying_timer = 0
-            if meteors[i][0] + comet_width < 0:      # зүүн талаар гарч одвол оноо нэмнэ
-                score += 1
-                meteors[i] = new_meteor(0)
-
-        new_level = score // LEVEL_STEP + 1
-        if new_level != level:
-            level = new_level
-            banner_timer = 90
-        if level >= TWO_METEORS_LEVEL and len(meteors) < 2:
-            meteors.append(new_meteor(300))
-
-    elif state == "dying":
-        dying_timer += 1
-        for meteor in meteors:
-            meteor[0] -= 2                           # удаанаар үргэлжилнэ
-        if dying_timer >= 60:
-            game_over()
-
-    # --- Зурах ---
-    screen.fill((8, 10, 30))
-    for star in stars:
-        star[0] -= star[2] * 0.5 + speed * 0.2
-        if star[0] < 0:
-            star[0] = WIDTH
-            star[1] = random.randint(TOP, HEIGHT)
-        brightness = 120 + star[2] * 45
-        pygame.draw.circle(screen, (brightness, brightness, 255), (int(star[0]), int(star[1])), star[2] // 2 + 1)
-
-    astro_picture = astro_frames[(tick // 4) % ASTRO_FRAMES]
-
-    if state == "play" or state == "dying":
-        for i in range(len(meteors)):
-            picture = comet_frames[(tick // 3 + i * 7) % COMET_FRAMES]
-            screen.blit(picture, (meteors[i][0], meteors[i][1] - HEAD_Y))
-
-    if state == "play":
-        screen.blit(astro_picture, astro_picture.get_rect(center=(ASTRO_X, astro_y)))
-
-    elif state == "dying":
-        # Мөргөлдөхөд: эргэлдэж, жижгэрч, бүдгэрнэ + дөл цагираг
-        small = max(0.1, 1 - dying_timer / 60)
-        spinning = pygame.transform.rotozoom(astro_picture, dying_timer * 12, small)
-        spinning.set_alpha(255 - dying_timer * 4)
-        screen.blit(spinning, spinning.get_rect(center=(ASTRO_X, astro_y)))
-        pygame.draw.circle(screen, (255, 170, 70), (ASTRO_X, astro_y), dying_timer * 4 + 1, 3)
-
-    if state == "play" or state == "dying":
-        pygame.draw.rect(screen, (18, 24, 56), (0, 0, WIDTH, TOP))
-        best = max(saved_best, best_this_run, score)
-        write(inputs["name"].text + "    Оноо " + str(score) + "    Дээд " + str(best) + "    Түвшин " + str(level), font_medium, "white", 20, 24)
-        if banner_timer > 0:
-            banner_timer -= 1
-            write("ТҮВШИН " + str(level), font_big, (255, 215, 120), WIDTH // 2, 200, True)
-            if level == TWO_METEORS_LEVEL:
-                write("2 СОЛИР!", font_medium, (255, 140, 100), WIDTH // 2, 260, True)
-
-    elif state == "menu":
-        screen.blit(astro_picture, (130, 250))
-        write("СОЛИРЫН БОРОО", font_big, "white", WIDTH // 2, 76, True)
-        write("Бүртгүүлэх" if mode == "signup" else "Нэвтрэх", font_medium, (95, 235, 205), WIDTH // 2, 122, True)
-
-        draw_label("Хоч нэр", inputs["name"].rect)
-        inputs["name"].draw(field == "name")
-        draw_label("Нууц үг", inputs["password"].rect)
-        inputs["password"].draw(field == "password")
-        if mode == "signup":
-            draw_label("Нууц үг давтах", inputs["confirm"].rect)
-            inputs["confirm"].draw(field == "confirm")
-            write("5+ тэмдэгт: a-z, A-Z, 0-9 ба тусгай тэмдэгт (!@#)", font_small, (150, 165, 200), WIDTH // 2, 392, True)
-        write(message, font_small, (255, 170, 93), WIDTH // 2, 410, True)
-        draw_button(start_button, "БҮРТГҮҮЛЭХ" if mode == "signup" else "ЭХЛЭХ")
-        draw_button(board_button, "ТОП 10")
-        link = "Бүртгэлтэй юу? Нэвтрэх" if mode == "signup" else "Шинэ тоглогч уу? Бүртгүүлэх"
-        write(link, font_small, (95, 235, 205), WIDTH // 2, 490, True)
-        write("Tab, Дээш/Доош: талбар солих    Тоглоомд: Дээш/Доош эсвэл W/S", font_small, (150, 165, 200), WIDTH // 2, 518, True)
-
-    elif state == "over":
-        write("ТОГЛООМ ДУУСЛАА", font_big, "white", WIDTH // 2, 180, True)
-        write("Оноо " + str(score), font_medium, (255, 215, 120), WIDTH // 2, 250, True)
-        write(result_text, font_small, (255, 170, 93), WIDTH // 2, 300, True)
-        draw_button(over_start_button, "ДАХИН ТОГЛОХ")
-        draw_button(over_board_button, "ТОП 10")
-        write("R: дахин тоглох   N: хоч солих   T: топ 10   Esc: гарах", font_small, (150, 165, 200), WIDTH // 2, 470, True)
-
-    # Top 10 самбар (товч дарахад л гарна)
-    if show_board:
-        dark = pygame.Surface((WIDTH, HEIGHT))
-        dark.set_alpha(170)
-        screen.blit(dark, (0, 0))
-        panel = pygame.Rect(WIDTH // 2 - 190, 70, 380, 430)
-        pygame.draw.rect(screen, (22, 30, 62), panel, border_radius=14)
-        pygame.draw.rect(screen, (95, 235, 205), panel, 2, border_radius=14)
-        write("ТОП 10", font_medium, "white", WIDTH // 2, 105, True)
-        if board_message != "":
-            write(board_message, font_small, (255, 170, 93), WIDTH // 2, 260, True)
-        elif len(scores) == 0:
-            write("Одоогоор оноо алга", font_small, "white", WIDTH // 2, 260, True)
-        for i in range(len(scores)):
-            color = (255, 170, 93) if scores[i]["name"].lower() == inputs["name"].text.lower() else "white"
-            y = 145 + i * 31
-            write(str(i + 1) + ".", font_small, color, panel.left + 30, y)
-            write(scores[i]["name"], font_small, color, panel.left + 75, y)
-            write(str(scores[i]["score"]), font_small, color, panel.right - 70, y)
-        write("дурын товч эсвэл хулгана дарж хаана", font_small, (150, 165, 200), WIDTH // 2, 480, True)
-
-    pygame.display.flip()
-    clock.tick(60)
-
-pygame.quit()
+asyncio.run(main())

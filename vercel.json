@@ -1,0 +1,10 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "buildCommand": "python3 -m pip install pygbag==0.9.3 && python3 build_game.py",
+  "functions": {
+    "server.py": {
+      "includeFiles": "game/build/web/**"
+    }
+  }
+}
