@@ -16,7 +16,7 @@ SERVER = "http://localhost:8000/api"
 COMET_FRAMES = 25        # comet_sheet.png доторх зургийн тоо
 ASTRO_FRAMES = 64        # astro_sheet.png доторх зургийн тоо
 LEVEL_STEP = 5           # хэдэн оноо тутамд level нэмэгдэх вэ
-TWO_METEORS_LEVEL = 7    # энэ level-ээс 2 солир ирнэ
+TWO_METEORS_LEVEL = 7    # энэ түвшингээс 2 солир ирнэ
 ASTRO_X = 90             # нисгэгчийн x байрлал (тогтмол)
 
 # Солирын толгойн байрлал (comet_sheet.png доторх нэг зураг дээр, пикселээр)
@@ -55,7 +55,10 @@ def ask_server(path, data=None):
         with urllib.request.urlopen(request, timeout=5) as response:
             return response.status, json.load(response)
     except urllib.error.HTTPError as error:
-        return error.code, {}
+        try:
+            return error.code, json.load(error)
+        except Exception:
+            return error.code, {}
     except Exception:
         return None, {}     # сервер асаагүй
 
@@ -69,6 +72,13 @@ def load_sheet(file_name, count):
     width = sheet.get_width() // count
     height = sheet.get_height()
     return [sheet.subsurface((i * width, 0, width, height)) for i in range(count)]
+
+
+def load_icon(file_name):
+    path = os.path.join(folder, file_name)
+    if not os.path.exists(path):
+        raise SystemExit(file_name + " файл олдсонгүй. gameClient.py-тай нэг хавтсанд хийнэ үү.")
+    return pygame.transform.smoothscale(pygame.image.load(path).convert_alpha(), (28, 28))
 
 
 def write(message, font, color, x, y, center=False):
@@ -85,13 +95,115 @@ def draw_button(rect, label):
     write(label, font_medium, (10, 20, 40), rect.centerx, rect.centery, True)
 
 
-def draw_input(rect, text, active):
-    # Бичих талбар. Идэвхтэй талбар нь тод хүрээтэй, цонхигор курсортой.
-    pygame.draw.rect(screen, (22, 30, 62), rect, border_radius=10)
-    border = (95, 235, 205) if active else (70, 85, 130)
-    pygame.draw.rect(screen, border, rect, 2, border_radius=10)
-    cursor = "_" if active and pygame.time.get_ticks() % 1000 < 500 else ""
-    write(text + cursor, font_medium, "white", rect.centerx, rect.centery, True)
+def eye_rect(box):
+    # Талбарын баруун талд байх нүдний icon-ны байрлал
+    return pygame.Rect(box.right - 44, box.centery - 16, 32, 32)
+
+
+class TextInput:
+    # Бичих талбар: курсор, зүүн/баруун сум, Home/End, Delete, хулганаар курсор тавих,
+    # урт текст бичвэл курсорыг дагаж гүйлгэнэ.
+    def __init__(self, rect, max_len, allowed, has_eye=False):
+        self.rect = rect
+        self.max_len = max_len
+        self.allowed = allowed      # нэг үсэг зөвшөөрөгдөх эсэхийг шалгах функц
+        self.has_eye = has_eye      # баруун талд нүдний icon байх уу
+        self.text = ""
+        self.cursor = 0             # курсор хэд дэх үсгийн өмнө байгаа
+        self.scroll = 0             # урт текстийг хэдэн пиксел зүүн тийш гүйлгэсэн
+        self.blink = 0              # курсор анивчилтын эхлэх цаг
+
+    def inner(self):
+        # Текст зурагдах хэсэг (хүрээ болон нүдний icon-оос дотогш)
+        right = self.rect.right - (52 if self.has_eye else 14)
+        return pygame.Rect(self.rect.left + 14, self.rect.top + 4, right - self.rect.left - 14, self.rect.height - 8)
+
+    def shown(self):
+        # Нууц үг нуугдсан үед од (*) харуулна
+        if self.has_eye and not show_password:
+            return "*" * len(self.text)
+        return self.text
+
+    def set_text(self, text):
+        self.text = text
+        self.cursor = len(text)
+        self.scroll = 0
+
+    def touch(self):
+        self.blink = pygame.time.get_ticks()    # бичиж байх үед курсор анивчихгүй, тогтуун харагдана
+
+    def handle_key(self, event):
+        # Текст өөрчлөгдсөн бол True буцаана
+        self.touch()
+        if event.key == pygame.K_LEFT:
+            self.cursor = max(0, self.cursor - 1)
+        elif event.key == pygame.K_RIGHT:
+            self.cursor = min(len(self.text), self.cursor + 1)
+        elif event.key == pygame.K_HOME:
+            self.cursor = 0
+        elif event.key == pygame.K_END:
+            self.cursor = len(self.text)
+        elif event.key == pygame.K_BACKSPACE:
+            if self.cursor > 0:
+                self.text = self.text[:self.cursor - 1] + self.text[self.cursor:]
+                self.cursor -= 1
+                return True
+        elif event.key == pygame.K_DELETE:
+            if self.cursor < len(self.text):
+                self.text = self.text[:self.cursor] + self.text[self.cursor + 1:]
+                return True
+        elif event.unicode != "" and event.unicode.isprintable() and self.allowed(event.unicode):
+            if len(self.text) < self.max_len:
+                self.text = self.text[:self.cursor] + event.unicode + self.text[self.cursor:]
+                self.cursor += 1
+                return True
+        return False
+
+    def click(self, mouse_x):
+        # Хулганаар дарсан цэгт хамгийн ойр үсгийн завсар курсор тавина
+        self.touch()
+        target = mouse_x - self.inner().left + self.scroll
+        text = self.shown()
+        best = 0
+        for i in range(len(text) + 1):
+            if abs(font_medium.size(text[:i])[0] - target) < abs(font_medium.size(text[:best])[0] - target):
+                best = i
+        self.cursor = best
+
+    def draw(self, active):
+        pygame.draw.rect(screen, (22, 30, 62), self.rect, border_radius=10)
+        border = (95, 235, 205) if active else (70, 85, 130)
+        pygame.draw.rect(screen, border, self.rect, 2, border_radius=10)
+
+        text = self.shown()
+        box = self.inner()
+        total = font_medium.size(text)[0]
+        cursor_x = font_medium.size(text[:self.cursor])[0]
+        # Курсор үргэлж харагдахаар гүйлгэнэ
+        if cursor_x - self.scroll > box.width - 2:
+            self.scroll = cursor_x - box.width + 2
+        if cursor_x - self.scroll < 0:
+            self.scroll = cursor_x
+        self.scroll = max(0, min(self.scroll, max(0, total - box.width + 2)))
+
+        picture = font_medium.render(text, True, "white")
+        y = box.centery - picture.get_height() // 2
+        screen.set_clip(box)
+        screen.blit(picture, (box.left - self.scroll, y))
+        if active and (pygame.time.get_ticks() - self.blink) % 1000 < 500:
+            x = box.left + cursor_x - self.scroll
+            pygame.draw.line(screen, "white", (x, y + 3), (x, y + picture.get_height() - 3), 2)
+        screen.set_clip(None)
+
+        if self.has_eye:
+            # Нууц үг нуугдсан үед "eye" (харуулах), харагдаж байвал "eye_off" (нуух)
+            icon = eye_off_picture if show_password else eye_picture
+            screen.blit(icon, icon.get_rect(center=eye_rect(self.rect).center))
+
+
+def draw_label(message, box):
+    # Талбарын дээд талд бага зэрэг зайтай нэр бичнэ
+    write(message, font_small, (170, 185, 220), box.left + 2, box.top - 28)
 
 
 def new_meteor(extra_x):
@@ -103,14 +215,18 @@ def new_meteor(extra_x):
 # ---------- Pygame эхлүүлэх ----------
 pygame.init()
 screen = pygame.display.set_mode((WIDTH, HEIGHT))
-pygame.display.set_caption("Space Dodge")
+pygame.display.set_caption("Солирын бороо")
 clock = pygame.time.Clock()
-font_small = pygame.font.Font(None, 26)
-font_medium = pygame.font.Font(None, 36)
-font_big = pygame.font.Font(None, 84)
+# Монгол үсэг (Ө, Ү) зөв гарахын тулд системийн фонт ашиглана (олдохгүй бол анхдагч фонт).
+FONT_NAMES = "segoeui,arial,helvetica,liberationsans,dejavusans"
+font_small = pygame.font.SysFont(FONT_NAMES, 19, bold=True)
+font_medium = pygame.font.SysFont(FONT_NAMES, 25, bold=True)
+font_big = pygame.font.SysFont(FONT_NAMES, 60, bold=True)
 
 comet_frames = load_sheet("comet_sheet.png", COMET_FRAMES)
 astro_frames = load_sheet("astro_sheet.png", ASTRO_FRAMES)
+eye_picture = load_icon("eye.png")
+eye_off_picture = load_icon("eye_off.png")
 comet_width = comet_frames[0].get_width()
 astro_width = astro_frames[0].get_width()
 astro_height = astro_frames[0].get_height()
@@ -120,9 +236,10 @@ for i in range(100):
     stars.append([random.randint(0, WIDTH), random.randint(TOP, HEIGHT), random.choice([1, 2, 3])])
 
 # ---------- Тоглоомын хувьсагчид ----------
-name = read_file("last_name.txt")[:12]
-password = ""           # нууц үгийг файлд хадгалахгүй, зөвхөн санах ойд байна
-field = "name"          # аль талбарт бичиж байгаа: "name" эсвэл "password"
+field = "name"          # аль талбарт бичиж байгаа: "name", "password", "confirm"
+mode = "login"          # "login" (нэвтрэх) эсвэл "signup" (бүртгүүлэх)
+show_password = False   # нүдний icon-оор нууц үгийг харуулах/нуух
+
 state = "menu"          # menu, play, dying, over
 message = ""            # цэс дээр харуулах анхааруулга
 result_text = ""        # game over дээрх "Best / Rank" мэдээлэл
@@ -141,10 +258,22 @@ banner_timer = 0
 dying_timer = 0
 tick = 0
 
-name_box = pygame.Rect(WIDTH // 2 - 140, 195, 280, 46)
-password_box = pygame.Rect(WIDTH // 2 - 140, 282, 280, 46)
-start_button = pygame.Rect(WIDTH // 2 - 175, 385, 165, 50)
-board_button = pygame.Rect(WIDTH // 2 + 10, 385, 165, 50)
+# Талбарууд (Нууц үгийг файлд хадгалахгүй, зөвхөн санах ойд байна)
+inputs = {
+    "name": TextInput(pygame.Rect(WIDTH // 2 - 160, 175, 320, 40), 12, lambda c: c.isalnum() or c in " _-."),
+    "password": TextInput(pygame.Rect(WIDTH // 2 - 160, 255, 320, 40), 30, lambda c: c.isascii() and c != " ", True),
+    "confirm": TextInput(pygame.Rect(WIDTH // 2 - 160, 335, 320, 40), 30, lambda c: c.isascii() and c != " ", True),
+}
+inputs["name"].set_text(read_file("last_name.txt")[:12])
+
+start_button = pygame.Rect(WIDTH // 2 - 230, 428, 220, 46)
+board_button = pygame.Rect(WIDTH // 2 + 10, 428, 220, 46)
+over_start_button = pygame.Rect(WIDTH // 2 - 230, 380, 220, 46)
+over_board_button = pygame.Rect(WIDTH // 2 + 10, 380, 220, 46)
+switch_link = pygame.Rect(WIDTH // 2 - 170, 478, 340, 24)
+current_cursor = None   # хулганы сумны одоогийн хэлбэр
+
+pygame.key.set_repeat(400, 35)    # сум, backspace-ийг дарсаар байхад давтана
 
 
 # ---------- Тоглоомын үйлдлүүд ----------
@@ -158,29 +287,66 @@ def start_game():
     meteors = [new_meteor(0)]
 
 
-def login():
-    # Nickname + нууц үгээр нэвтэрнэ. Nickname шинэ бол шинэ хэрэглэгч үүснэ.
-    global name, online, saved_best, best_this_run, message
-    name = name.strip()
+def password_problem(password):
+    # Дүрэм зөрчсөн бол юу дутууг бичиж буцаана, зөв бол "" буцаана.
+    if len(password) < 5:
+        return "Нууц үг хамгийн багадаа 5 тэмдэгттэй байх ёстой"
+    if not any(c.islower() for c in password):
+        return "Нууц үгэнд жижиг үсэг (a-z) орох ёстой"
+    if not any(c.isupper() for c in password):
+        return "Нууц үгэнд том үсэг (A-Z) орох ёстой"
+    if not any(c.isdigit() for c in password):
+        return "Нууц үгэнд тоо орох ёстой"
+    if all(c.isalnum() for c in password):
+        return "Нууц үгэнд тусгай тэмдэгт (!@#...) орох ёстой"
+    return ""
+
+
+def submit():
+    # START / SIGN UP товч: mode-оос хамаарч нэвтэрнэ эсвэл бүртгүүлнэ.
+    global message, online, saved_best, best_this_run
+    inputs["name"].set_text(inputs["name"].text.strip())
+    name = inputs["name"].text
+    password = inputs["password"].text
     if name == "":
-        message = "Type a nickname first"
+        message = "Эхлээд хоч нэрээ бичнэ үү"
         return
-    if len(password) < 4:
-        message = "Password must be at least 4 characters"
-        return
-    status, data = ask_server("/login", {"name": name, "password": password})
-    if status == 401:
-        message = "Wrong password for this nickname"
-        return
+
+    if mode == "signup":
+        problem = password_problem(password)
+        if problem != "":
+            message = problem
+            return
+        if password != inputs["confirm"].text:
+            message = "Нууц үг таарахгүй байна"
+            return
+        status, data = ask_server("/register", {"name": name, "password": password})
+        if status == 409:
+            message = "Энэ хоч нэр авагдсан, өөрийг сонгоно уу"
+            return
+    else:
+        if password == "":
+            message = "Нууц үгээ бичнэ үү"
+            return
+        status, data = ask_server("/login", {"name": name, "password": password})
+        if status == 404:
+            message = "Ийм хоч нэр алга. Доорх \"Бүртгүүлэх\" дээр дарна уу"
+            return
+        if status == 401:
+            message = "Нууц үг буруу"
+            return
+
     if status == 400:
-        message = "Invalid nickname or password"
+        message = data.get("error", "Хоч нэр эсвэл нууц үг буруу байна")
         return
+
     online = status == 200
     if online:
         saved_best = data["best"]
+        message = ""
     else:
         saved_best = 0
-        message = "Server off: scores will not be saved"
+        message = "Сервер асаагүй: оноо хадгалагдахгүй"
     best_this_run = 0
     write_file("last_name.txt", name)
     start_game()
@@ -193,7 +359,7 @@ def open_board():
         scores = data["scores"]
         board_message = ""
     else:
-        board_message = "Server is off"
+        board_message = "Сервер асаагүй байна"
     show_board = True
 
 
@@ -202,41 +368,104 @@ def game_over():
     best_this_run = max(best_this_run, score)
     result_text = ""
     if online and score > 0:
-        status, data = ask_server("/scores", {"name": name, "password": password, "score": score})
+        status, data = ask_server("/scores", {"name": inputs["name"].text, "password": inputs["password"].text, "score": score})
         if status == 200:
             scores = data["scores"]
             saved_best = data["best"]
-            result_text = "Best " + str(data["best"]) + "   |   Rank #" + str(data["rank"])
+            result_text = "Дээд оноо " + str(data["best"]) + "   |   " + str(data["rank"]) + "-р байр"
         else:
-            result_text = "Could not save score"
+            result_text = "Оноог хадгалж чадсангүй"
     elif not online:
-        result_text = "Server off: score not saved"
+        result_text = "Сервер асаагүй: оноо хадгалагдсангүй"
     state = "over"
 
 
-def type_into_field(event):
-    # Цэс дээр товч дарахад nickname эсвэл нууц үгийг засна.
-    global name, password, message, field
+def visible_fields():
+    return ["name", "password", "confirm"] if mode == "signup" else ["name", "password"]
+
+
+def focus(key):
+    global field
+    field = key
+    inputs[key].touch()
+
+
+def menu_key(event):
+    # Цэс дээр товч дарахад: Tab/сум = талбар солих, Enter = дараагийн талбар эсвэл илгээх
+    global message
+    fields = visible_fields()
+    i = fields.index(field)
     if event.key == pygame.K_TAB:
-        field = "password" if field == "name" else "name"
+        step = -1 if event.mod & pygame.KMOD_SHIFT else 1
+        focus(fields[(i + step) % len(fields)])
+    elif event.key == pygame.K_DOWN:
+        focus(fields[(i + 1) % len(fields)])
+    elif event.key == pygame.K_UP:
+        focus(fields[(i - 1) % len(fields)])
     elif event.key == pygame.K_RETURN:
-        if field == "name" and password == "":
-            field = "password"      # nickname-ийн дараа нууц үг рүү шилжинэ
+        if i < len(fields) - 1:
+            focus(fields[i + 1])
         else:
-            login()
-    elif event.key == pygame.K_BACKSPACE:
-        if field == "name":
-            name = name[:-1]
-        else:
-            password = password[:-1]
-    elif event.unicode != "" and event.unicode.isascii() and event.unicode.isprintable():
-        letter = event.unicode
-        if field == "name" and len(name) < 12 and (letter.isalnum() or letter in " _-."):
-            name = name + letter
-            message = ""
-        elif field == "password" and len(password) < 30 and letter != " ":
-            password = password + letter
-            message = ""
+            submit()
+    elif inputs[field].handle_key(event):
+        message = ""
+
+
+def menu_click(pos):
+    # Хулганаар дарахад: товч, холбоос, нүдний icon, эсвэл талбар дотор курсор тавина
+    global show_password
+    if start_button.collidepoint(pos):
+        submit()
+    elif board_button.collidepoint(pos):
+        open_board()
+    elif switch_link.collidepoint(pos):
+        switch_mode()
+    else:
+        for key in visible_fields():
+            box = inputs[key]
+            if box.rect.collidepoint(pos):
+                if box.has_eye and eye_rect(box.rect).collidepoint(pos):
+                    show_password = not show_password
+                    focus(key)
+                else:
+                    focus(key)
+                    box.click(pos[0])
+
+
+def switch_mode():
+    # Нэвтрэх <-> Бүртгүүлэх
+    global mode, field, message
+    mode = "signup" if mode == "login" else "login"
+    inputs["password"].set_text("")
+    inputs["confirm"].set_text("")
+    focus("name")
+    message = ""
+
+
+def update_mouse_cursor():
+    # Талбар дээр "I" хэлбэртэй, товч/холбоос/нүд дээр "гар" хэлбэртэй сум болгоно
+    global current_cursor
+    wanted = pygame.SYSTEM_CURSOR_ARROW
+    pos = pygame.mouse.get_pos()
+    if not show_board:
+        if state == "menu":
+            for key in visible_fields():
+                box = inputs[key]
+                if box.has_eye and eye_rect(box.rect).collidepoint(pos):
+                    wanted = pygame.SYSTEM_CURSOR_HAND
+                elif box.rect.collidepoint(pos):
+                    wanted = pygame.SYSTEM_CURSOR_IBEAM
+            if start_button.collidepoint(pos) or board_button.collidepoint(pos) or switch_link.collidepoint(pos):
+                wanted = pygame.SYSTEM_CURSOR_HAND
+        elif state == "over":
+            if over_start_button.collidepoint(pos) or over_board_button.collidepoint(pos):
+                wanted = pygame.SYSTEM_CURSOR_HAND
+    if wanted != current_cursor:
+        try:
+            pygame.mouse.set_cursor(wanted)
+        except Exception:
+            pass
+        current_cursor = wanted
 
 
 # ---------- Үндсэн давталт ----------
@@ -256,34 +485,29 @@ while running:
             if event.key == pygame.K_ESCAPE:
                 running = False
             elif state == "menu":
-                type_into_field(event)
+                menu_key(event)
             elif state == "over":
                 if event.key == pygame.K_r:
                     start_game()
                 elif event.key == pygame.K_n:
                     state = "menu"
-                    password = ""
-                    field = "name"
+                    inputs["password"].set_text("")
+                    inputs["confirm"].set_text("")
+                    focus("name")
                     message = ""
                 elif event.key == pygame.K_t:
                     open_board()
 
         elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
             if state == "menu":
-                if name_box.collidepoint(event.pos):
-                    field = "name"
-                elif password_box.collidepoint(event.pos):
-                    field = "password"
-                elif start_button.collidepoint(event.pos):
-                    login()
-                elif board_button.collidepoint(event.pos):
-                    open_board()
+                menu_click(event.pos)
             elif state == "over":
-                if start_button.collidepoint(event.pos):
+                if over_start_button.collidepoint(event.pos):
                     start_game()
-                elif board_button.collidepoint(event.pos):
+                elif over_board_button.collidepoint(event.pos):
                     open_board()
 
+    update_mouse_cursor()
     tick += 1
     speed = min(7 + 0.8 * (level - 1), 15)      # level нэмэгдэх тусам хурдан
 
@@ -356,33 +580,40 @@ while running:
     if state == "play" or state == "dying":
         pygame.draw.rect(screen, (18, 24, 56), (0, 0, WIDTH, TOP))
         best = max(saved_best, best_this_run, score)
-        write(name + "    Score " + str(score) + "    Best " + str(best) + "    Level " + str(level), font_medium, "white", 20, 24)
+        write(inputs["name"].text + "    Оноо " + str(score) + "    Дээд " + str(best) + "    Түвшин " + str(level), font_medium, "white", 20, 24)
         if banner_timer > 0:
             banner_timer -= 1
-            write("LEVEL " + str(level), font_big, (255, 215, 120), WIDTH // 2, 200, True)
+            write("ТҮВШИН " + str(level), font_big, (255, 215, 120), WIDTH // 2, 200, True)
             if level == TWO_METEORS_LEVEL:
-                write("2 METEORS!", font_medium, (255, 140, 100), WIDTH // 2, 260, True)
+                write("2 СОЛИР!", font_medium, (255, 140, 100), WIDTH // 2, 260, True)
 
     elif state == "menu":
         screen.blit(astro_picture, (130, 250))
-        write("SPACE DODGE", font_big, "white", WIDTH // 2, 110, True)
-        write("Nickname", font_small, (170, 185, 220), WIDTH // 2, 178, True)
-        draw_input(name_box, name, field == "name")
-        write("Password", font_small, (170, 185, 220), WIDTH // 2, 265, True)
-        draw_input(password_box, "*" * len(password), field == "password")
-        write(message, font_small, (255, 170, 93), WIDTH // 2, 355, True)
-        draw_button(start_button, "START")
-        draw_button(board_button, "TOP 10")
-        write("New nickname = new account.  Tab: switch field", font_small, (150, 165, 200), WIDTH // 2, 465, True)
-        write("Up/Down or W/S to move", font_small, (150, 165, 200), WIDTH // 2, 495, True)
+        write("СОЛИРЫН БОРОО", font_big, "white", WIDTH // 2, 76, True)
+        write("Бүртгүүлэх" if mode == "signup" else "Нэвтрэх", font_medium, (95, 235, 205), WIDTH // 2, 122, True)
+
+        draw_label("Хоч нэр", inputs["name"].rect)
+        inputs["name"].draw(field == "name")
+        draw_label("Нууц үг", inputs["password"].rect)
+        inputs["password"].draw(field == "password")
+        if mode == "signup":
+            draw_label("Нууц үг давтах", inputs["confirm"].rect)
+            inputs["confirm"].draw(field == "confirm")
+            write("5+ тэмдэгт: a-z, A-Z, 0-9 ба тусгай тэмдэгт (!@#)", font_small, (150, 165, 200), WIDTH // 2, 392, True)
+        write(message, font_small, (255, 170, 93), WIDTH // 2, 410, True)
+        draw_button(start_button, "БҮРТГҮҮЛЭХ" if mode == "signup" else "ЭХЛЭХ")
+        draw_button(board_button, "ТОП 10")
+        link = "Бүртгэлтэй юу? Нэвтрэх" if mode == "signup" else "Шинэ тоглогч уу? Бүртгүүлэх"
+        write(link, font_small, (95, 235, 205), WIDTH // 2, 490, True)
+        write("Tab, Дээш/Доош: талбар солих    Тоглоомд: Дээш/Доош эсвэл W/S", font_small, (150, 165, 200), WIDTH // 2, 518, True)
 
     elif state == "over":
-        write("GAME OVER", font_big, "white", WIDTH // 2, 180, True)
-        write("Score " + str(score), font_medium, (255, 215, 120), WIDTH // 2, 250, True)
+        write("ТОГЛООМ ДУУСЛАА", font_big, "white", WIDTH // 2, 180, True)
+        write("Оноо " + str(score), font_medium, (255, 215, 120), WIDTH // 2, 250, True)
         write(result_text, font_small, (255, 170, 93), WIDTH // 2, 300, True)
-        draw_button(start_button, "PLAY AGAIN")
-        draw_button(board_button, "TOP 10")
-        write("R: play again   N: change nickname   T: top 10   Esc: quit", font_small, (150, 165, 200), WIDTH // 2, 470, True)
+        draw_button(over_start_button, "ДАХИН ТОГЛОХ")
+        draw_button(over_board_button, "ТОП 10")
+        write("R: дахин тоглох   N: хоч солих   T: топ 10   Esc: гарах", font_small, (150, 165, 200), WIDTH // 2, 470, True)
 
     # Top 10 самбар (товч дарахад л гарна)
     if show_board:
@@ -392,18 +623,18 @@ while running:
         panel = pygame.Rect(WIDTH // 2 - 190, 70, 380, 430)
         pygame.draw.rect(screen, (22, 30, 62), panel, border_radius=14)
         pygame.draw.rect(screen, (95, 235, 205), panel, 2, border_radius=14)
-        write("TOP 10", font_medium, "white", WIDTH // 2, 105, True)
+        write("ТОП 10", font_medium, "white", WIDTH // 2, 105, True)
         if board_message != "":
             write(board_message, font_small, (255, 170, 93), WIDTH // 2, 260, True)
         elif len(scores) == 0:
-            write("No scores yet", font_small, "white", WIDTH // 2, 260, True)
+            write("Одоогоор оноо алга", font_small, "white", WIDTH // 2, 260, True)
         for i in range(len(scores)):
-            color = (255, 170, 93) if scores[i]["name"].lower() == name.lower() else "white"
+            color = (255, 170, 93) if scores[i]["name"].lower() == inputs["name"].text.lower() else "white"
             y = 145 + i * 31
             write(str(i + 1) + ".", font_small, color, panel.left + 30, y)
             write(scores[i]["name"], font_small, color, panel.left + 75, y)
             write(str(scores[i]["score"]), font_small, color, panel.right - 70, y)
-        write("click or press any key to close", font_small, (150, 165, 200), WIDTH // 2, 480, True)
+        write("дурын товч эсвэл хулгана дарж хаана", font_small, (150, 165, 200), WIDTH // 2, 480, True)
 
     pygame.display.flip()
     clock.tick(60)
